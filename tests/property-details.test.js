@@ -77,3 +77,12 @@ assert.equal(parseFloorplanGarageAreas(outbuildingPair.replace(/OUTBUILDING/g, '
 assert.equal(parseFloorplanGarageAreas(outbuildingPair + '\nTOTAL FLOOR AREA 100 sq m'), null);
 assert.equal(parseFloorplanGarageAreas(outbuildingPair + '\nTOTAL APPROX FLOOR PLAN AREA 800 SQ.M'), null);
 console.log('Property details tests passed');
+const splitPlan = 'Approximate Gross Internal Floor Area = 441.7 sq m / 4755 sq ft\nGarage Area = 29.2 sq m / 315 sq ft\nTotal Area = 471.0 sq m / 5070 sq ft';
+assert.equal(parseFloorplanGarageAreas(splitPlan).excluding,'441.7 sq m');
+assert.equal(parseFloorplanGarageAreas(splitPlan.replace('471.0','481.0')),null);
+assert.equal(parseFloorplanGarageAreas(splitPlan.replace('4755','5755')),null);
+const multiline = 'APPROXIMATE GROSS INTERNAL FLOOR AREA: 1134 SQFT - 105.38 SQM\n(EXCLUDING GARAGE)\nAPPROXIMATE GROSS INTERNAL FLOOR AREA OF GARAGE: 160 SQFT - 14.84SQM';
+assert.equal(parseFloorplanGarageAreas(multiline).excluding,'105.38 sq m');
+assert.equal(parseFloorplanGarageAreas(multiline.replace('105.38','150.38')),null);
+assert.equal(parseFloorplanGarageAreas(multiline.replace('EXCLUDING','INCLUDING')),null);
+assert.equal(parseFloorplanGarageAreas(multiline + '\nTotal area 120 sq m'),null);

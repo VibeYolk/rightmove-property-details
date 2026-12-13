@@ -188,95 +188,170 @@ function toMetricArea(size) {
   }
   return `≈ ${(value * 0.09290304).toFixed(1)}${end !== null ? `–${(end * 0.09290304).toFixed(1)}` : ''} sq m`;
 }
-// Only accept an explicitly labelled whole-property area, never room dimensions.
+// Floorplan OCR. Keep line boundaries until the link between a label,
+// a measurement and its qualifiers is clear. No room or floor summation.
+const measureRE = /(?<![\d.,])(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)\s*(sq\.?\s*(?:ft|feet|foot|m(?:et(?:re|er)s?)?)\.?|square\s*(?:feet|foot|metres?|meters?)|(?:m|ft)\s*(?:²|\^?2)|m\?)(?!\w)/gi;
+const wholeRE = /\b(?:floor\s*(?:plan\s+)?area|(?:internal|living|usable|habitable|total|overall|residential|approx(?:imate(?:ly)?)?\.?|property|house|apartment|flat) area|(?:property|internal) size|main (?:house|dwelling)|GIA|NIA|GIFA|GFA|floor\s*space)\b/i;
+const approxRE = /^(?:approx(?:imate(?:ly)?)?\.?|circa|~|≈)\s*[:=-]?\s*$/i;
+const roomRE = /\b(?:bedrooms?|bathrooms?|kitchen|reception|dining|living room|lounge|room|study|hallway|utility|ensuite|en suite|plot|land|site|external|garden|patio|balcony|terrace|roof|loft|carport|parking|storage|studio room|conservatory|cellar|shed|annex(?:e)?|first floor|ground floor|second floor|third floor|fourth floor|lower floor|upper floor|mezzanine|basement|level \d+|\d+(?:st|nd|rd|th) floor|floor \d+)\b/i;
+const structureRE = /\b(garages?|outbuildings?|balcon(?:y|ies)|terraces?|gardens?|patios?|lofts?|carports?|sheds?|annex(?:e)?s?|external storage|restricted head height|limited head height|reduced head height)\b/ig;
+const qualifierRE = /\b(including|inclusive of|incl|inc|excluding|exclusive of|excl|exc|without|plus|with)\b/i;
+
+function planLines(text) {
+  const lines = text.replace(/\r\n?/g,'\n').replace(/[‐‑‒–—−]/g,'-')
+    .replace(/[\u00a0\u202f]/g,' ').replace(/㎡/g,'m²')
+    .replace(/\b(\d{1,3}) +(\d{3})(?=\s*(?:sq|ft[²2]))/ig,'$1,$2')
+    .replace(/(\d) *([.,]) *(\d{1,2})(?=\s*(?:sq|m[²2]|ft[²2]))/ig,'$1$2$3')
+    .replace(/\bsq\.?\s*(?:mtrs?|mts?)\.?\b/ig,'sq m')
+    .replace(/\b(?:sq\.?\s*foot)\b/ig,'sq ft')
+    .replace(/\b(m|ft)\s+(?=²|\^?2\b)/ig,'$1')
+    .replace(/\b([gn])\.\s*i\.\s*(f\.?\s*)?a\.?/ig,(_,first,f)=>first+'I'+(f?'F':'')+'A')
+    .replace(/\bsq(?:uare)?\s*\.?\s*\n\s*(?=(?:ft|m|feet|metres?)\b)/ig, 'sq ')
+    .replace(/(\d)\s*\n\s*(?=(?:sq\.?|square|m²|ft²))/ig,'$1 ')
+    .split('\n').map(s => s.replace(/\s+/g,' ').trim()).filter(Boolean);
+  const rows = [];
+  for (const line of lines) {
+    const prev = rows.at(-1) || '';
+    const has = s => !!s.match(measureRE);
+    const clean = line.replace(/^[\s(\[]+/,'');
+    const modifier = /^(?:excl(?:uding)?|incl(?:uding)?|without|inc|exc|inclusive of|exclusive of)\b/i.test(clean);
+    const unitContinuation = /^[\s(/=|:\[-]*\d/.test(line) && has(line) && !wholeRE.test(line);
+    const heading = wholeRE.test(prev) || approxRE.test(prev) || /\b(?:garage|outbuilding) area\b/i.test(prev);
+    if (prev.length < 400 && (
+      (heading && modifier && !wholeRE.test(line)) ||
+      (heading && unitContinuation && (!has(prev) || prev.match(measureRE).length === 1)) ||
+      (!has(prev) && /(?:gross|internal|total|approx\.?|floor|including|excluding)$/i.test(prev) &&
+        /^(?:internal|floor|area|garage|outbuilding|plan|gross)\b/i.test(line))
+    )) rows[rows.length - 1] += ' ' + line;
+    else rows.push(line);
+  }
+  return rows;
+}
+
+function measurements(line) {
+  const parts = Array.from(line.matchAll(measureRE), m => {
+    const unit = m[2].replace(/\s+/g,' ');
+    const number = m[1].replace(/,(\d{1,2})$/,'.$1');
+    return {start:m.index, end:m.index+m[0].length, text:number+' '+unit,
+      value:Number(number.replace(/,/g,'')), metric:!/(?:ft|feet|foot)/i.test(unit), uncertain:/\?/.test(unit)};
+  });
+  if (!parts.length) return null;
+  const [a,b] = parts;
+  const invalid = {error:'unit_conflict'};
+  if (parts.length > 2 || parts.some(p => !Number.isFinite(p.value) || p.value <= 0 ||
+    p === a && /[\d.,]\s*$/.test(line.slice(0,p.start).replace(/(?:approx|circa)\.\s*$/i,'')) ||
+    /[a-z]$/i.test(line.slice(0,p.start)))) return invalid;
+  if (b) {
+    const gap = line.slice(a.end,b.start);
+    if (!/^[\s,;:/=()[\]|~≈-]*$/.test(gap)) return {error:'ambiguous_area'};
+    if (a.metric === b.metric) return invalid;
+    const ratio = a.metric ? b.value/a.value : a.value/b.value;
+    if (Math.abs(ratio - 10.7639) > 0.3) return invalid;
+  } else if (a.uncertain) return invalid;
+  const raw = parts.map(p=>p.text.replace(/m\?/i,'m²')).join(' / ');
+  const metric = toMetricArea(raw)?.replace(/^≈\s*/, '');
+  if (!metric) return invalid;
+  return {raw, metric, amount:parseFloat(metric.replace(/,/g,'')),
+    prefix:line.slice(0,a.start).trim(), suffix:line.slice(parts.at(-1).end).trim()};
+}
+
+function qualifier(line) {
+  if (/\b(?:not|never)\s+(?:incl|excl|with)/i.test(line)) return {error:'unclear_scope'};
+  const marker = qualifierRE.exec(line);
+  if (!marker) return null;
+  const tail = line.slice(marker.index + marker[0].length);
+  const items = Array.from(tail.matchAll(structureRE), m => m[1].toLowerCase()
+    .replace(/^(garage|outbuilding|garden|patio|terrace|loft|carport|shed)s$/, '$1')
+    .replace(/^balconies$/, 'balcony').replace(/^(?:limited|reduced) head height$/, 'restricted head height'));
+  // Do not discard an unfamiliar exclusion or attach it to the wrong total.
+  const residue = tail.replace(wholeRE,' ').replace(measureRE,' ').replace(structureRE,' ')
+    .replace(/\b(?:the|and|of|approx(?:imately)?|circa)\b/ig,'').replace(/[\s.,:=~≈/()[\]&|-]/g,'');
+  if (!items.length || residue) return {error:'unclear_scope'};
+  const restricted = items.includes('restricted head height');
+  const structures = items.filter(item => item !== 'restricted head height');
+  if (structures.length > 1) return {error:'unclear_scope'};
+  return {kind:/^(?:ex|without)/i.test(marker[1]) ? 'exclusive' : 'inclusive',
+    name:structures.join(' and ') || 'restricted head height', restricted:restricted && !!structures.length,
+    signature:items.sort().join('|'), base:line.slice(0,marker.index)};
+}
+
+function classifyLine(line, previous, next) {
+  const label = wholeRE.test(line);
+  const value = measurements(line);
+  if (!value) return qualifierRE.test(line) && line.match(structureRE)
+    ? {error:'unclear_scope'} : null;
+  const nearby = /^(?:bedroom|bathroom|reception|living room|kitchen|garden|garage|terrace|balcony|loft|outbuilding|ground floor|first floor|second floor|basement|\d+(?:st|nd|rd|th) floor|floor \d+)(?: \d+)?\s*[:.-]?$/i;
+  const approx = !label && value.prefix && approxRE.test(value.prefix);
+  const modifier = qualifier(line);
+  if (modifier?.error && label) return {error:modifier.error};
+  const base = modifier?.base ?? line;
+  const extra = Array.from(base.matchAll(structureRE));
+  if (extra.length) {
+    if (extra.length !== 1 || modifier || (label && !/\barea of (?:the )?(?:garage|outbuilding|balcony|terrace)\b/i.test(base) &&
+        !/^(?:garage|outbuilding|balcony|terrace)\s+(?:floor )?area/i.test(base))) {
+      return label && !roomRE.test(base) ? {error:'unclear_scope'} : null;
+    }
+    return {...value, kind:'extra', name:extra[0][1].toLowerCase()};
+  }
+  if (!label && !approx) return null;
+  if (roomRE.test(base) || nearby.test(previous) || (approx && nearby.test(next))) return null;
+  if (value.error) return value;
+  if (/\b(?:proposed|potential|planned|maximum|minimum|extension|existing and|communal|combined)\b/i.test(base) ||
+      /(?:\d\s*(?:-|to)\s*$|\d\s*[x×]\s*$|[\d][.,]\s*$)/i.test(value.prefix) ||
+      /^\s*(?:[-/+=]|\bto\b)\s*\d/i.test(value.suffix)) return {error:'ambiguous_area'};
+  if (/\d\s*(?:m|ft)?\s*[x×]\s*\d/i.test(line)) return {error:'ambiguous_area'};
+  if (/\bliving area\b/i.test(line) && !/\b(?:total|overall|internal|net|gross)\b/i.test(line)) return {error:'unclear_scope'};
+  if (modifier) return {...value,...modifier};
+  if (/\b(?:includes?|excludes?|excluding|including|restricted height|low headroom)\b/i.test(line)) return {error:'unclear_scope'};
+  if (approx && value.suffix.replace(/[).]/g,'').trim()) return null;
+  const internal = /\b(?:internal|GIA|NIA|GIFA|main house|main dwelling|living|usable|habitable|residential)\b/i.test(line);
+  return {...value, kind:approx ? 'approx' : internal ? 'inside' : 'total'};
+}
+
+// Resolve the entire plan in one pass. Never fall through to a more permissive
+// match after an inconsistent pair, ambiguous total or unsupported qualifier.
+function readFloorplanText(text) {
+  const fail = status => ({status});
+  if (typeof text !== 'string' || !text.trim()) return fail('no_text');
+  if (text.length > 100000 || text.split(/[\r\n]/).some(s=>s.length > 2048)) return fail('ambiguous_area');
+  const rows = planLines(text);
+  const groups = {exclusive:[],inclusive:[],inside:[],total:[],extra:[],approx:[]};
+  for (let i=0; i<rows.length; i++) {
+    const row = classifyLine(rows[i], rows[i-1] || '', rows[i+1] || '');
+    if (row?.error) return fail(row.error);
+    if (row) groups[row.kind].push(row);
+  }
+  const {exclusive,inclusive,inside,total,extra,approx} = groups;
+  const plain = [...inside,...total];
+  const ok = row => ({status:'ok',area:row.raw});
+  const excluded = (row,name,restricted=false) => ({status:'ok',garageAreas:{
+    excluding:row.metric,excludedStructure:name,restrictedHeadHeight:restricted}});
+  if (exclusive.length || inclusive.length) {
+    if (exclusive.length !== 1 || inclusive.length > 1 || plain.length || approx.length) return fail('unclear_scope');
+    const [out] = exclusive, [inc] = inclusive;
+    if (inc && (inc.signature !== out.signature || inc.amount <= out.amount)) return fail('unclear_scope');
+    if (extra.some(e => !out.signature.split('|').includes(e.name))) return fail('unclear_scope');
+    if (inc && extra.length === 1 && !out.restricted &&
+        Math.abs(out.amount + extra[0].amount - inc.amount) > 0.16) return fail('ambiguous_area');
+    return excluded(out,out.name,out.restricted);
+  }
+  if (extra.length) {
+    if (inside.length !== 1 || total.length !== 1 || approx.length) return fail('unclear_scope');
+    const names = extra.map(e=>e.name);
+    if (new Set(names).size !== names.length) return fail('ambiguous_area');
+    const sum = extra.reduce((value,e)=>value+e.amount,inside[0].amount);
+    if (Math.abs(sum-total[0].amount) > 0.16) return fail('ambiguous_area');
+    return excluded(inside[0],names.join(' and '));
+  }
+  if (plain.length > 1 || (plain.length && approx.length) || approx.length > 1) return fail('ambiguous_area');
+  if (plain.length) return ok(plain[0]);
+  if (approx.length && rows.filter(s=>s.match(measureRE)).length === 1) return ok(approx[0]);
+  return fail('no_area');
+}
 function parseFloorplanArea(text) {
-  if (typeof text !== 'string') return null;
-  const source = text.replace(/\r/g, '').replace(/\u00a0/g, ' ');
-  const label = /\b(?:gross\s+internal\s+(?:floor\s+)?area|total\s+(?:internal\s+)?(?:floor\s+)?area|(?:approx(?:imate(?:ly)?)?\.?\s+)?floor\s+area|approx(?:imate(?:ly)?)?\.?\s+area|GIA)\b/ig;
-  const number = '(\\d[\\d,]*(?:\\.\\d+)?)\\s*(sq\\.?\\s*(?:ft|feet|m(?:et(?:re|er)s?)?)\\.?|square\\s*(?:feet|foot|metres?|meters?)|sqft|sqm|m(?:²|\\^?2)|ft(?:²|\\^?2))';
-  const area = new RegExp('^\\s*(?:(?:[=:~–-]\\s*)|(?:(?:of|approximately|approx\\.?|circa)\\s*))*' + number + '(?![a-z])(?:\\s*(?:/|\\(|=)\\s*' + number + '(?![a-z])\\s*\\)?)?', 'i');
-  const matches = [];
-  for (const m of source.matchAll(label)) {
-    const prefix = source.slice(Math.max(0, m.index - 80), m.index).split('\n').pop();
-    if (/\b(?:bedroom|kitchen|reception|bathroom|living\s+room|garden|garage|balcony|terrace|outbuilding|loft)\b[^\n]{0,50}$/i.test(prefix)) continue;
-    const previous = source.slice(0, m.index).split('\n').slice(-2, -1)[0] || '';
-    if (/^\s*(?:bedroom|kitchen|reception|bathroom|living\s+room|garden|garage|balcony|terrace|outbuilding|loft)(?:\s+\d+)?\s*[:\-]?\s*$/i.test(previous)) continue;
-    let candidate = source.slice(m.index + m[0].length, m.index + m[0].length + 100);
-    // Floorplans may put an approximation qualifier in parentheses after the label.
-    candidate = candidate.replace(/^\s*\(\s*(?:approx(?:imate(?:ly)?)?\.?|circa)\s*\)/i, ' ');
-    // OCR can read the superscript in m² as '?'. Only repair it when an
-    // independently stated square-foot value follows; the ratio check below
-    // must also validate that both values describe the same area.
-    candidate = candidate.replace(/(\d[\d,]*(?:\.\d+)?\s*)m\?(?=\s*(?:\(|\/|=)\s*\d[\d,]*(?:\.\d+)?\s*(?:sq\.?\s*(?:ft|feet)|square\s*(?:feet|foot)|sqft|ft(?:²|\^?2)))/i, '$1m²');
-    const value = candidate.match(area);
-    if (!value) continue;
-    const first = Number(value[1].replace(/,/g, ''));
-    if (!Number.isFinite(first) || first <= 0) continue;
-    const clean = (n, unit) => `${n} ${unit.replace(/\s+/g, ' ').trim()}`;
-    let result = clean(value[1], value[2]);
-    if (value[3]) {
-      const second = Number(value[3].replace(/,/g, ''));
-      const isMetres = u => /(?:\bm\b|sqm|met|m(?:²|\^?2))/i.test(u);
-      if (!Number.isFinite(second) || second <= 0 || isMetres(value[2]) === isMetres(value[4])) continue;
-      const sqm = isMetres(value[2]) ? first : second;
-      const sqft = isMetres(value[2]) ? second : first;
-      if (Math.abs(sqft / sqm - 10.7639) > 0.3) continue;
-      result += ' / ' + clean(value[3], value[4]);
-    }
-    matches.push(result);
-  }
-  if (matches.length) return matches.length === 1 ? matches[0] : null;
-  // A standalone approximation can refer to a room. Accept it only when it is
-  // the sole candidate and neighbouring lines do not label a room or garden.
-  const lines = source.split('\n');
-  const approxOnly = new RegExp('^\\s*(?:approx(?:imate(?:ly)?)?\\.?|circa)\\s*' + number + '(?![a-z])(?:\\s*(?:/|\\(|=)\\s*' + number + '(?![a-z])\\s*\\)?)?\\s*$', 'i');
-  const standalone = [];
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(approxOnly);
-    if (!m) continue;
-    if (/\b(?:bedroom|kitchen|reception|bathroom|living\s+room|garden|garage|balcony|terrace|outbuilding|loft)\b/i.test([lines[i-1], lines[i+1]].filter(Boolean).join(' '))) continue;
-    const first = Number(m[1].replace(/,/g, ''));
-    if (!Number.isFinite(first) || first <= 0) continue;
-    let result = `${m[1]} ${m[2].replace(/\s+/g, ' ').trim()}`;
-    if (m[3]) {
-      const second = Number(m[3].replace(/,/g, ''));
-      const isMetres = u => /(?:\bm\b|sqm|met|m(?:²|\^?2))/i.test(u);
-      if (!Number.isFinite(second) || second <= 0 || isMetres(m[2]) === isMetres(m[4])) continue;
-      const sqm = isMetres(m[2]) ? first : second;
-      const sqft = isMetres(m[2]) ? second : first;
-      if (Math.abs(sqft / sqm - 10.7639) > 0.3) continue;
-      result += ` / ${m[3]} ${m[4].replace(/\s+/g, ' ').trim()}`;
-    }
-    standalone.push(result);
-  }
-  return standalone.length === 1 ? standalone[0] : null;
+  return readFloorplanText(text).area || null;
 }
-// Select an explicitly structure-exclusive total; never subtract or guess.
 function parseFloorplanGarageAreas(text) {
-  if (typeof text !== 'string') return null;
-  const entries = {};
-  const unit = '(?:sq\\.?\\s*(?:ft|feet|m)\\.?|square\\s*(?:feet|foot|metres?|meters?)|sqft|sqm|m(?:²|\\^?2)|ft(?:²|\\^?2))';
-  const measurement = `\\d[\\d,]*(?:\\.\\d+)?\\s*${unit}`;
-  const line = new RegExp(`^\\s*total\\s+approx(?:imate(?:ly)?)?\\.?\\s+floor\\s+plan\\s+area\\s+(including|excluding)\\s+(garage|outbuilding)(\\s*/\\s*restricted\\s+head\\s+height)?\\s*[:=-]?\\s*(${measurement}(?:\\s*(?:/|\\(|=)\\s*${measurement}\\s*\\)?)?)\\s*$`, 'i');
-  for (const textLine of text.replace(/\r/g, '').split('\n')) {
-    const m = textLine.match(line);
-    if (!m) {
-      // Do not silently discard another total or an incomplete garage qualifier.
-      if (/\b(?:including|excluding)\b[^\n]{0,80}\b(?:garage|outbuilding)\b/i.test(textLine) ||
-          /\b(?:gross\s+internal\s+(?:floor\s+)?area|total\s+(?:internal\s+)?(?:floor\s+)?area|internal\s+floor\s+area|floor\s+(?:plan\s+)?area|GIA)\b/i.test(textLine)) return null;
-      continue;
-    }
-    const key = m[1].toLowerCase();
-    if (entries[key]) return null;
-    const parsed = parseFloorplanArea('Total floor area ' + m[4]);
-    const metric = parsed && toMetricArea(parsed);
-    if (!metric) return null;
-    entries[key] = {area: metric.replace(/^≈\s*/, ''), excludedStructure: m[2].toLowerCase(), restrictedHeadHeight: !!m[3]};
-  }
-  if (!entries.excluding) return null;
-  if (entries.including && (entries.including.excludedStructure !== entries.excluding.excludedStructure ||
-      entries.including.restrictedHeadHeight !== entries.excluding.restrictedHeadHeight ||
-      parseFloat(entries.including.area.replace(/,/g, '')) < parseFloat(entries.excluding.area.replace(/,/g, '')))) return null;
-  return {excluding: entries.excluding.area, excludedStructure: entries.excluding.excludedStructure, restrictedHeadHeight: entries.excluding.restrictedHeadHeight};
+  return readFloorplanText(text).garageAreas || null;
 }
-if (typeof module !== 'undefined') module.exports = { parseProperty, decodeModel, readModel, parseFloorplanArea, parseFloorplanGarageAreas, toMetricArea, parseTenure };
+if (typeof module !== 'undefined') module.exports = { parseProperty, decodeModel, readModel, parseFloorplanArea, parseFloorplanGarageAreas, readFloorplanText, toMetricArea, parseTenure };

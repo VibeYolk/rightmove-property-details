@@ -4,6 +4,16 @@ This is an independently developed, unofficial browser extension. It is not affi
 
 This local test version for Chrome and Microsoft Edge displays property size in square metres, tenure, Council Tax band, ground rent, service charge and remaining lease on search result cards near the visible area of the page, without requiring you to open each property listing.
 
+## Floorplan recognition in 1.6.0
+
+The parser groups related lines, checks the units and identifies what each measurement covers before choosing a result. A single stated internal figure can be selected when separate measurements explain the larger total. The arithmetic only checks consistency. The extension never subtracts a garage to manufacture a missing internal figure or adds up room sizes.
+
+If a plan shows conflicting totals, inconsistent units or unclear exclusions, the card keeps its original size status. Open **Review OCR text** when available to inspect up to eight relevant lines on the card. These lines can contain OCR mistakes. They are not saved in the session cache. Check the original plan before relying on an area.
+
+Recognition covers common English labels, line breaks, punctuation and unit variants. New layouts, misread digits and missing labels can still cause errors. OCR runs locally on the first eligible image. PDF documents and measurements based on drawing scale are outside its scope.
+
+The Node tests include generated combinations of labels, units, separators and exclusions, plus specific rejection cases. The test count describes text inputs, not the number of real floorplans checked.
+
 ## Changes in 1.5.0
 
 - Cards show identifiable structured fields from the search page first. If a card already provides all six fields, the extension skips its detail request. Partial results are filled in from the detail page when available.

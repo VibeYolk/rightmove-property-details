@@ -1,18 +1,60 @@
 {
   "manifest_version": 3,
   "name": "Property Details for Rightmove",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "message_serialization": "structured_clone",
   "description": "Show size in square metres, tenure, Council Tax band, ground rent, service charge and lease remaining on search cards.",
-  "permissions": ["offscreen", "storage"],
-  "action": {"default_title": "Rightmove Property Details", "default_popup": "popup.html"},
-  "host_permissions": ["https://www.rightmove.co.uk/*", "https://media.rightmove.co.uk/*"],
-  "content_security_policy": {"extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"},
-  "background": {"service_worker": "background.js"},
-  "content_scripts": [{
-    "matches": ["https://www.rightmove.co.uk/property-for-sale/*", "https://www.rightmove.co.uk/property-to-rent/*"],
-    "js": ["parser.js", "content.js"],
-    "css": ["styles.css"],
-    "run_at": "document_end"
-  }]
+  "permissions": [
+    "offscreen",
+    "storage"
+  ],
+  "action": {
+    "default_title": "Rightmove Property Details",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "20": "icons/icon20.png",
+      "24": "icons/icon24.png",
+      "32": "icons/icon32.png",
+      "40": "icons/icon40.png",
+      "48": "icons/icon48.png",
+      "64": "icons/icon64.png"
+    }
+  },
+  "host_permissions": [
+    "https://www.rightmove.co.uk/*",
+    "https://media.rightmove.co.uk/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.rightmove.co.uk/property-for-sale/*",
+        "https://www.rightmove.co.uk/property-to-rent/*"
+      ],
+      "js": [
+        "parser.js",
+        "content.js"
+      ],
+      "css": [
+        "styles.css"
+      ],
+      "run_at": "document_end"
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "20": "icons/icon20.png",
+    "24": "icons/icon24.png",
+    "32": "icons/icon32.png",
+    "40": "icons/icon40.png",
+    "48": "icons/icon48.png",
+    "64": "icons/icon64.png",
+    "128": "icons/icon128.png"
+  }
 }

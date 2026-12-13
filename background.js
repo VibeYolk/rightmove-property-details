@@ -150,7 +150,7 @@ async function readFloorplan(url, signal, automatic = false) {
   const finalUrl = new URL(response.url);
   if (!response.ok || finalUrl.protocol !== 'https:' || finalUrl.hostname !== 'media.rightmove.co.uk' || finalUrl.port || finalUrl.username || finalUrl.password) return {status:'download_failed'};
   const contentType = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-  if (!['image/jpeg','image/png','image/webp'].includes(contentType) || Number(response.headers.get('content-length')) > maxImageBytes) return {status:'image_unsupported'};
+  if (!['image/jpeg','image/png','image/gif','image/webp'].includes(contentType) || Number(response.headers.get('content-length')) > maxImageBytes) return {status:'image_unsupported'};
   const reader = response.body?.getReader();
   if (!reader) return {status:'download_failed'};
   const chunks = []; let length = 0;
@@ -171,12 +171,16 @@ async function readFloorplan(url, signal, automatic = false) {
   catch { return {status:'engine_error'}; }
   if (answer?.error === 'image_invalid') return {status:'image_unsupported'};
   if (answer?.error || typeof answer?.text !== 'string') return {status:'engine_error'};
-  if (!answer.text.trim()) return {status:'no_text'};
-  const garageAreas = parseFloorplanGarageAreas(answer.text);
-  if (garageAreas) return {status:'ok', garageAreas};
-  if (/\b(?:including|excluding)\b[^\n]{0,80}\b(?:garage|outbuilding)\b/i.test(answer.text)) return {status:'no_area'};
-  const area = parseFloorplanArea(answer.text);
-  return area ? {status:'ok', area} : {status:'no_area'};
+  const result = readFloorplanText(answer.text);
+  if (result.status !== 'ok' && answer.text) {
+    // Return only short, relevant lines to the requesting card. No cache.
+    const lines = answer.text.slice(0,100000).split(/\r?\n/);
+    const relevant = /(?:\b(?:area|gia|nia|gifa|incl(?:uding)?|excl(?:uding)?)\b|\d\s*(?:sq|(?:ft|m)[²2?]))/i;
+    const excerpts = lines.filter((line,i) => relevant.test(line) ||
+      (/\d/.test(line) && /\barea\b/i.test(lines[i-1] || '')));
+    if (excerpts.length) result.excerpt = excerpts.slice(0,8).map(s=>s.trim().slice(0,160)).join('\n');
+  }
+  return result;
 }
 
 async function load(id, signal) {

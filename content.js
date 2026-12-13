@@ -148,9 +148,21 @@
       if (card) found.set(card, id);
     }
     for (const [card,id] of found) {
+      // Featured banners and the nested listing can link to the same ID.
+      // Keep one host per branch, not one per ID across the entire page.
+      const outer = card.parentElement?.closest('.rm-extra-host');
+      if (outer && records.get(outer)?.id === id) continue;
       const prior = records.get(card);
       if (prior?.id === id && (!prior.box || card.contains(prior.box))) continue;
       if (prior) discard(prior);
+      for (const child of card.querySelectorAll('.rm-extra-host')) {
+        const nested = records.get(child);
+        if (nested?.id === id) discard(nested);
+      }
+      // A cloned card can carry a stale row without its JS record.
+      for (const row of card.querySelectorAll('.rm-extra-details')) {
+        if (!records.has(row.closest('.rm-extra-host'))) row.remove();
+      }
       records.set(card, {card, id, seq:0, status:'', scanning:false, ready:false, near:false});
       card.classList.add('rm-extra-host');
       observer.observe(card);
@@ -177,12 +189,24 @@
     if (record.status) sizeRow.append(document.createTextNode(` (${record.status})`));
     box.replaceChildren(sizeRow, row('Tenure', data.tenureType || 'Not found'), row('Council tax', data.tax || 'Not found'), row('Ground rent', data.ground || 'Not found'), row('Service charge', data.service || 'Not found'), row('Lease remaining', data.lease || 'Not found'));
     box.title = 'Not found means the extension could not find a value, not that the listing has none. Verify all details with the agent.';
+    if (record.status && record.excerpt) {
+      const details = document.createElement('details');
+      details.className = 'rm-ocr-lines';
+      const summary = document.createElement('summary');
+      summary.textContent = 'Review OCR text';
+      const text = document.createElement('div');
+      text.textContent = record.excerpt;
+      details.append(summary, text);
+      details.addEventListener('click', event => event.stopPropagation());
+      box.append(details);
+    }
   }
   async function startScan(record, automatic) {
     if (!record.hasFloorplan || record.ocrSize || record.scanning || !record.card.isConnected) return;
     if (automatic && (!autoOcr || !record.near || document.hidden)) return;
     record.attempted = true;
     record.scanning = true; record.automatic = automatic; record.status = '';
+    record.excerpt = '';
     const seq = ++record.seq;
     const requestId = record.scanId = ++sequence;
     render(record);
@@ -195,9 +219,11 @@
           blocked: 'Floorplan request blocked', busy: 'Queue full; try again',
           unavailable: 'Floorplan unavailable; refresh', download_failed: 'Floorplan could not be downloaded',
           image_unsupported: 'Floorplan image unsupported or too large', engine_error: 'OCR could not start',
-          no_text: 'No text recognised', no_area: 'Text found; total area not recognised'
+          unit_conflict: 'Area units disagree or are unclear', ambiguous_area: 'Conflicting areas - check floorplan',
+          unclear_scope: 'Check which areas are included', no_text: 'No text recognised', no_area: 'Text found; total area not recognised'
         };
         record.status = messages[result?.status] || 'Floorplan could not be read';
+        record.excerpt = result?.excerpt || '';
       }
     } catch { if (seq === record.seq) record.status = 'Floorplan could not be read'; }
     if (seq === record.seq) { record.scanning = false; render(record); }

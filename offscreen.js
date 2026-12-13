@@ -20,10 +20,10 @@ async function recognize(image) {
   try {
     let blob = image;
     if (typeof image === 'string') {
-      if (!/^data:image\/(?:jpeg|png|webp);base64,/i.test(image) || image.length > 12 * 1024 * 1024) return {error:'image_invalid'};
+      if (!/^data:image\/(?:jpeg|png|gif|webp);base64,/i.test(image) || image.length > 12 * 1024 * 1024) return {error:'image_invalid'};
       blob = await (await fetch(image)).blob();
     }
-    if (!/^image\/(?:jpeg|png|webp)$/i.test(blob.type) || !blob.size || blob.size > 8 * 1024 * 1024) return {error:'image_invalid'};
+    if (!/^image\/(?:jpeg|png|gif|webp)$/i.test(blob.type) || !blob.size || blob.size > 8 * 1024 * 1024) return {error:'image_invalid'};
     bitmap = await createImageBitmap(blob);
   } catch { return {error:'image_invalid'}; }
   try {
