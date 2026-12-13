@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Property Details for Rightmove",
-  "version": "1.4.3",
-  "description": "Show available property size, council tax band, ground rent, service charge and lease remaining on search cards.",
+  "version": "1.5.0",
+  "message_serialization": "structured_clone",
+  "description": "Show size in square metres, tenure, Council Tax band, ground rent, service charge and lease remaining on search cards.",
   "permissions": ["offscreen", "storage"],
   "action": {"default_title": "Rightmove Property Details", "default_popup": "popup.html"},
   "host_permissions": ["https://www.rightmove.co.uk/*", "https://media.rightmove.co.uk/*"],
@@ -10,8 +11,8 @@
   "background": {"service_worker": "background.js"},
   "content_scripts": [{
     "matches": ["https://www.rightmove.co.uk/property-for-sale/*", "https://www.rightmove.co.uk/property-to-rent/*"],
-    "js": ["content.js"],
+    "js": ["parser.js", "content.js"],
     "css": ["styles.css"],
-    "run_at": "document_idle"
+    "run_at": "document_end"
   }]
 }

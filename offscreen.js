@@ -3,7 +3,8 @@ let workerPromise;
 function worker() {
   if (!workerPromise) workerPromise = Tesseract.createWorker('eng', 1, {
     workerPath: chrome.runtime.getURL('ocr-worker.js'),
-    corePath: chrome.runtime.getURL('ocr/tesseract-core.wasm.js'),
+    // Tesseract selects the fastest supported local LSTM core for this CPU.
+    corePath: chrome.runtime.getURL('ocr'),
     langPath: chrome.runtime.getURL('ocr'),
     workerBlobURL: false,
     cacheMethod: 'none',
@@ -12,11 +13,17 @@ function worker() {
   return workerPromise;
 }
 async function recognize(image) {
-  if (typeof image !== 'string' || !/^data:image\/(?:jpeg|png|webp);base64,/i.test(image) || image.length > 12 * 1024 * 1024) return {error:'image_invalid'};
+  // Browsers using JSON-only extension messaging turn a Blob into {}.
+  if (!(image instanceof Blob) && typeof image !== 'string') return {error:'need_data_url'};
   // Decode locally with browser image APIs; cap dimensions to bound OCR memory.
   let bitmap;
   try {
-    const blob = await (await fetch(image)).blob();
+    let blob = image;
+    if (typeof image === 'string') {
+      if (!/^data:image\/(?:jpeg|png|webp);base64,/i.test(image) || image.length > 12 * 1024 * 1024) return {error:'image_invalid'};
+      blob = await (await fetch(image)).blob();
+    }
+    if (!/^image\/(?:jpeg|png|webp)$/i.test(blob.type) || !blob.size || blob.size > 8 * 1024 * 1024) return {error:'image_invalid'};
     bitmap = await createImageBitmap(blob);
   } catch { return {error:'image_invalid'}; }
   try {
@@ -35,7 +42,12 @@ async function recognize(image) {
   } finally { bitmap.close(); }
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || message?.target !== 'floorplan-ocr' || message.type !== 'OCR_IMAGE') return;
+  if (sender.id !== chrome.runtime.id || sender.tab || message?.target !== 'floorplan-ocr') return;
+  if (message.type === 'OCR_WARMUP') {
+    worker().then(() => respond({ready:true}), () => respond({error:'engine_error'}));
+    return true;
+  }
+  if (message.type !== 'OCR_IMAGE') return;
   recognize(message.image).then(respond, () => respond({error:'engine_error'}));
   return true;
 });
